@@ -1,0 +1,24 @@
+# Copy to .dev.vars (git-ignored). Generate a secret: openssl rand -base64 32
+BETTER_AUTH_SECRET=replace-me-with-a-long-random-secret
+BETTER_AUTH_URL=http://127.0.0.1:8787
+
+# Owner role (neondb_owner): migrations and seed ONLY. Shared-tier branch step-11.
+OWNER_DATABASE_URL=postgresql://neondb_owner:PASSWORD@HOST/neondb?sslmode=require
+
+# Owner connection for the dedicated enterprise database (second Neon database or branch).
+ENTERPRISE_OWNER_DATABASE_URL=postgresql://neondb_owner:PASSWORD@HOST/neondb?sslmode=require
+
+# Password for the SQL-created stockroom_connector role (NOBYPASSRLS). migrate.mjs applies it.
+CONNECTOR_PASSWORD=replace-me-with-a-long-random-password
+
+# Hyperdrive local connections (connector role). Wrangler reads these during `npm run dev`.
+CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE=postgresql://stockroom_connector:PASSWORD@HOST/neondb?sslmode=require
+CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE_ENTERPRISE=postgresql://stockroom_connector:PASSWORD@HOST/neondb?sslmode=require
+
+# Workers AI for `npm run embed` / live eval. Wrangler also reads CLOUDFLARE_API_TOKEN
+# for deploys, so this token uses a different name on purpose.
+WORKERS_AI_API_TOKEN=replace-me
+WORKERS_AI_ACCOUNT_ID=replace-me
+
+# Unit tests and CI: EMBEDDER=test (no network). Unset this for the measured bge-m3 run.
+EMBEDDER=test
