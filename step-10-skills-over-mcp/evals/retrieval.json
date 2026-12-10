@@ -1,0 +1,78 @@
+{
+  "threshold": 0.32,
+  "metric": "found-in-top-three or correct-abstain",
+  "companies": [
+    {
+      "orgId": "11111111-1111-4111-8111-111111111111",
+      "label": "shared-demo",
+      "questions": [
+        {
+          "id": "a-discount-cap",
+          "question": "May regular customers receive a discount of up to fifteen percent on an order?",
+          "expect": { "document": "discounts", "line": 1 }
+        },
+        {
+          "id": "a-new-customer-discount",
+          "question": "Are new customers eligible for promotional discounts before their third paid order?",
+          "expect": { "document": "discounts", "line": 2 }
+        },
+        {
+          "id": "a-opened-return",
+          "question": "Can opened items be returned if unused and in original packaging with a restocking fee?",
+          "expect": { "document": "returns", "line": 2 }
+        },
+        {
+          "id": "a-unopened-refund",
+          "question": "May unopened goods be returned within fourteen days for a full refund?",
+          "expect": { "document": "returns", "line": 1 }
+        },
+        {
+          "id": "a-payment-terms",
+          "question": "Are invoice payment terms net thirty days from the statement date?",
+          "expect": { "document": "credit", "line": 1 }
+        },
+        {
+          "id": "a-abstain-weather",
+          "question": "Who won the chess olympiad in Antarctica last century?",
+          "expect": "abstain"
+        }
+      ]
+    },
+    {
+      "orgId": "22222222-2222-4222-8222-222222222222",
+      "label": "strict-demo",
+      "questions": [
+        {
+          "id": "b-discount-cap",
+          "question": "May regular customers receive a discount of up to eight percent on an order?",
+          "expect": { "document": "discounts", "line": 1 }
+        },
+        {
+          "id": "b-manager-approval",
+          "question": "Is manager approval required for any discount above five percent?",
+          "expect": { "document": "discounts", "line": 3 }
+        },
+        {
+          "id": "b-opened-return",
+          "question": "Can opened items be returned under any circumstances?",
+          "expect": { "document": "returns", "line": 2 }
+        },
+        {
+          "id": "b-furniture-final",
+          "question": "Are furniture and display stands final sale?",
+          "expect": { "document": "returns", "line": 3 }
+        },
+        {
+          "id": "b-payment-terms",
+          "question": "Are invoice payment terms net fifteen days from the statement date?",
+          "expect": { "document": "credit", "line": 1 }
+        },
+        {
+          "id": "b-abstain-weather",
+          "question": "Who won the chess olympiad in Antarctica last century?",
+          "expect": "abstain"
+        }
+      ]
+    }
+  ]
+}
