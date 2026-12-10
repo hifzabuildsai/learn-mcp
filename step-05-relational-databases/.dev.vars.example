@@ -1,0 +1,5 @@
+# Copy to .dev.vars (git-ignored). Generate a secret: openssl rand -base64 32
+BETTER_AUTH_SECRET=replace-me-with-a-long-random-secret
+BETTER_AUTH_URL=http://127.0.0.1:8787
+# Neon pooled connection string for the step-05 (or step-05-dev) branch. Never commit the real value.
+DATABASE_URL=postgresql://USER:PASSWORD@HOST/neondb?sslmode=require
