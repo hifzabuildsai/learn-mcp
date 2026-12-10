@@ -1,0 +1,17 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "learn-mcp-step-03",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-08-04",
+  "workers_dev": true,
+  // New namespace for step 03 (do not reuse step-02 NOTES ids).
+  // npx wrangler kv namespace create learn-mcp-step-03-notes
+  // npx wrangler kv namespace create learn-mcp-step-03-notes --preview
+  "kv_namespaces": [
+    {
+      "binding": "NOTES",
+      "id": "0a56485bcc234863a718abd12c1947a0",
+      "preview_id": "b8ff07d6053841649b3260922f54e791"
+    }
+  ]
+}
