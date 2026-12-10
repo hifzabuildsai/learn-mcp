@@ -1,0 +1,21 @@
+declare namespace Cloudflare {
+  interface Env {
+    AUTH: D1Database;
+    SETTINGS: KVNamespace;
+    BETTER_AUTH_SECRET: string;
+    BETTER_AUTH_URL: string;
+    HYPERDRIVE: Hyperdrive;
+    HYPERDRIVE_ENTERPRISE: Hyperdrive;
+    AI: Ai;
+  }
+}
+
+interface Env {
+  AUTH: D1Database;
+  SETTINGS: KVNamespace;
+  BETTER_AUTH_SECRET: string;
+  BETTER_AUTH_URL: string;
+  HYPERDRIVE: Hyperdrive;
+  HYPERDRIVE_ENTERPRISE: Hyperdrive;
+  AI: Ai;
+}

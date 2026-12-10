@@ -1,0 +1,1123 @@
+import { requireMcpAuth } from "@better-auth/mcp";
+import {
+  registerAppResource,
+  registerAppTool,
+  RESOURCE_MIME_TYPE,
+} from "@modelcontextprotocol/ext-apps/server";
+import { McpServer } from "@modelcontextprotocol/server";
+import { createMcpHandler } from "agents/mcp/server";
+import { env } from "cloudflare:workers";
+import { z } from "zod";
+
+import { createAuth } from "./auth.js";
+import { NOT_FOUND, asNumber, forTenant } from "./db.js";
+import { EmbeddingError, embedText, vectorLiteral } from "./embeddings.js";
+import { rawOAuthQueryFromRequestUrl } from "./oauth-query.js";
+import {
+  INSERT_ORDER_ITEM_SQL,
+  INSERT_ORDER_SQL,
+  LIST_CUSTOMERS_SQL,
+  LIST_ORDERS_SQL,
+  LIST_PRODUCTS_SQL,
+  SELECT_CUSTOMER_SQL,
+  SELECT_PRODUCT_SQL,
+  SUMMARY_BY_CUSTOMER_SQL,
+  SUMMARY_BY_MONTH_SQL,
+  SUMMARY_BY_PRODUCT_SQL,
+  decodeCursor,
+  encodeCursor,
+} from "./orders.js";
+import { acceptInvitation, inviteMember, pendingInvitationsForEmail, removeMember } from "./members.js";
+import { consentHtml, invitationsHtml, signInHtml } from "./pages.js";
+import { readSettings, writeSettings } from "./settings.js";
+import {
+  BUSINESS_QUESTION_HELP,
+  BusinessQuestionSchema,
+  DESCRIBE_KEYS_SQL,
+  DESCRIBE_SCHEMA_SQL,
+  anomalyNotes,
+  flatSql,
+  normalizedSql,
+  type BusinessQuestion,
+} from "./sales-questions.js";
+import {
+  DELETE_DOCUMENT_SQL,
+  INSERT_DOCUMENT_SQL,
+  INSERT_PASSAGE_SQL,
+  POLICY_SIMILARITY_THRESHOLD,
+  SEARCH_POLICY_SQL,
+  SEARCH_PRODUCTS_SQL,
+  SELECT_DOCUMENT_BY_TITLE_SQL,
+  decidePolicyHits,
+  splitRules,
+} from "./retrieval.js";
+import { isAdmin, requireTenant, resolveTenant, runWithTenant, tenantKey } from "./tenant.js";
+import { ORDER_FORM_URI, ORDERS_TABLE_URI, SALES_CHART_URI } from "./ui.js";
+import ORDER_FORM_HTML from "../widgets/dist/order-form.html";
+import ORDERS_TABLE_HTML from "../widgets/dist/orders-table.html";
+import SALES_CHART_HTML from "../widgets/dist/sales-chart.html";
+
+const uuidSchema = z.string().uuid();
+const dateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD");
+
+const listCompanyMembersOutputSchema = z.object({
+  members: z.array(
+    z.object({
+      userId: z.string(),
+      email: z.string().nullable(),
+      name: z.string().nullable(),
+      role: z.string(),
+    }),
+  ),
+});
+
+const schemaColumnSchema = z.object({
+  schema: z.string(),
+  table: z.string(),
+  column: z.string(),
+  type: z.string(),
+  nullable: z.boolean(),
+  primaryKey: z.boolean(),
+});
+
+const schemaKeySchema = z.object({
+  schema: z.string(),
+  table: z.string(),
+  type: z.string(),
+  name: z.string(),
+  column: z.string(),
+  references: z.string().nullable(),
+});
+
+const describeSchemaOutputSchema = z.object({
+  columns: z.array(schemaColumnSchema),
+  keys: z.array(schemaKeySchema),
+});
+
+const answerOutputSchema = z.object({
+  question: BusinessQuestionSchema,
+  rows: z.array(z.record(z.string(), z.unknown())),
+});
+
+const compareOutputSchema = z.object({
+  question: BusinessQuestionSchema,
+  flatRows: z.array(z.record(z.string(), z.unknown())),
+  normalizedRows: z.array(z.record(z.string(), z.unknown())),
+  anomalies: z.array(z.string()),
+});
+
+const orderRowSchema = z.object({
+  order_id: z.string(),
+  order_ref: z.string(),
+  ordered_at: z.string(),
+  customer_id: z.string(),
+  customer: z.string(),
+  total: z.number(),
+  line_count: z.number().int(),
+});
+
+const listOrdersOutputSchema = z.object({
+  orders: z.array(orderRowSchema),
+  nextCursor: z.string().nullable(),
+  returned: z.number().int(),
+});
+
+const getSalesSummaryOutputSchema = z.object({
+  groupBy: z.enum(["month", "product", "customer"]),
+  rows: z.array(z.record(z.string(), z.unknown())),
+});
+
+const createOrderLineSchema = z.object({
+  product_id: uuidSchema.describe("Product id from describe_schema / list tools, this company only"),
+  quantity: z.number().int().min(1).max(10_000),
+});
+
+const createOrderOutputSchema = z.object({
+  order_id: z.string().uuid(),
+  order_ref: z.string(),
+  ordered_at: z.string(),
+  customer_id: z.string().uuid(),
+  lines: z.array(
+    z.object({
+      product_id: z.string().uuid(),
+      quantity: z.number().int(),
+      unit_price: z.number(),
+    }),
+  ),
+  total: z.number(),
+});
+
+const showOrderFormOutputSchema = z.object({
+  customers: z.array(
+    z.object({
+      customer_id: z.string(),
+      name: z.string(),
+      city: z.string(),
+    }),
+  ),
+  products: z.array(
+    z.object({
+      product_id: z.string(),
+      name: z.string(),
+      list_price: z.number(),
+    }),
+  ),
+});
+
+const listMyCompaniesOutputSchema = z.object({
+  companies: z.array(
+    z.object({
+      name: z.string(),
+      slug: z.string(),
+      role: z.string(),
+      tier: z.enum(["shared", "enterprise"]),
+      isCurrent: z.boolean(),
+    }),
+  ),
+  howToSwitch: z.string(),
+});
+
+const companySettingsSchema = z.object({
+  currency: z.enum(["PKR", "USD", "EUR", "GBP"]),
+  fiscalYearStartMonth: z.number().int().min(1).max(12),
+  salesThreshold: z.number().min(0),
+});
+
+const inviteMemberOutputSchema = z.object({
+  invitationId: z.string(),
+  email: z.string(),
+  role: z.enum(["member", "admin"]),
+  acceptAt: z.string(),
+});
+
+const removeMemberOutputSchema = z.object({
+  email: z.string(),
+  removed: z.boolean(),
+});
+
+function forbidden(message: string) {
+  return {
+    content: [{ type: "text" as const, text: message }],
+    isError: true as const,
+  };
+}
+
+function recoverable(message: string) {
+  return {
+    content: [{ type: "text" as const, text: message }],
+    isError: true as const,
+  };
+}
+
+function jsonRows(rows: Record<string, unknown>[]): Record<string, unknown>[] {
+  return rows.map((row) => {
+    const out: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(row)) {
+      if (typeof value === "string" && /^-?\d+(\.\d+)?$/.test(value) && key !== "order_ref") {
+        out[key] = asNumber(value);
+      } else {
+        out[key] = value;
+      }
+    }
+    return out;
+  });
+}
+
+function questionList(): string {
+  return (Object.keys(BUSINESS_QUESTION_HELP) as BusinessQuestion[])
+    .map((key) => `${key}: ${BUSINESS_QUESTION_HELP[key]}`)
+    .join("; ");
+}
+
+function todayUtc(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function createServer() {
+  const server = new McpServer({
+    name: "learn-mcp-step-09",
+    version: "0.0.1",
+  });
+
+  server.registerTool(
+    "describe_schema",
+    {
+      title: "Describe sales schema",
+      description:
+        "Explain Stockroom's sales database: tables, columns and keys in the normalized sales schema and the leftover staging.flat_sales spreadsheet. Use this when the user asks how the data is designed. Read-only. Does not take a company id.",
+      inputSchema: z.object({}),
+      outputSchema: describeSchemaOutputSchema,
+      annotations: { readOnlyHint: true },
+    },
+    async () => {
+      return forTenant(async (client) => {
+        const columnsRes = await client.query(DESCRIBE_SCHEMA_SQL);
+        const keysRes = await client.query(DESCRIBE_KEYS_SQL);
+        const columns = columnsRes.rows.map((row) => ({
+          schema: String(row.table_schema),
+          table: String(row.table_name),
+          column: String(row.column_name),
+          type: String(row.data_type),
+          nullable: row.is_nullable === "YES",
+          primaryKey: Boolean(row.is_primary_key),
+        }));
+        const keys = keysRes.rows.map((row) => ({
+          schema: String(row.table_schema),
+          table: String(row.table_name),
+          type: String(row.constraint_type),
+          name: String(row.constraint_name),
+          column: String(row.column_name),
+          references:
+            row.references_table != null
+              ? `${row.references_schema}.${row.references_table}.${row.references_column}`
+              : null,
+        }));
+        return {
+          content: [
+            {
+              type: "text" as const,
+              text: `Normalized sales tables: customers, categories, products, orders, order_items (each keyed with org_id, RLS forced). ${columns.length} columns, ${keys.length} key parts.`,
+            },
+          ],
+          structuredContent: { columns, keys },
+        };
+      });
+    },
+  );
+
+  server.registerTool(
+    "answer_business_question",
+    {
+      title: "Answer a named sales question",
+      description: `Answer one named Stockroom sales question with a fixed SQL query scoped to the signed-in user's company. Never send SQL. Questions: ${questionList()}.`,
+      inputSchema: z.object({
+        question: BusinessQuestionSchema.describe("Named question; the server picks the SQL"),
+      }),
+      outputSchema: answerOutputSchema,
+      annotations: { readOnlyHint: true },
+    },
+    async ({ question }) => {
+      const tenant = requireTenant();
+      return forTenant(async (client) => {
+        const result = await client.query(normalizedSql(question), [tenant.orgId]);
+        const rows = jsonRows(result.rows as Record<string, unknown>[]);
+        return {
+          content: [
+            {
+              type: "text" as const,
+              text:
+                rows.length === 0
+                  ? `No sales rows for this company yet. After sign-in, run npm run seed -- ${tenant.orgId}`
+                  : `Question ${question}: ${rows.length} row(s).`,
+            },
+          ],
+          structuredContent: { question, rows },
+        };
+      });
+    },
+  );
+
+  server.registerTool(
+    "compare_designs",
+    {
+      title: "Compare spreadsheet vs 3NF",
+      description:
+        "Run the same named question against staging.flat_sales and the normalized sales tables, then explain the anomalies. Read-only. Company comes from the token.",
+      inputSchema: z.object({
+        question: BusinessQuestionSchema.describe("Named question to run on both designs"),
+      }),
+      outputSchema: compareOutputSchema,
+      annotations: { readOnlyHint: true },
+    },
+    async ({ question }) => {
+      const tenant = requireTenant();
+      return forTenant(async (client) => {
+        const [flatRes, normRes] = await Promise.all([
+          client.query(flatSql(question), [tenant.orgId]),
+          client.query(normalizedSql(question), [tenant.orgId]),
+        ]);
+        const flatRows = jsonRows(flatRes.rows as Record<string, unknown>[]);
+        const normalizedRows = jsonRows(normRes.rows as Record<string, unknown>[]);
+        const anomalies = anomalyNotes(question);
+        return {
+          content: [
+            {
+              type: "text" as const,
+              text: [
+                `Flat spreadsheet: ${flatRows.length} row(s). Normalized 3NF: ${normalizedRows.length} row(s).`,
+                ...anomalies,
+              ].join(" "),
+            },
+          ],
+          structuredContent: { question, flatRows, normalizedRows, anomalies },
+        };
+      });
+    },
+  );
+
+  registerAppTool(
+    server,
+    "list_orders",
+    {
+      title: "List orders",
+      description:
+        "Show this company's orders as an interactive table in the chat (newest first). Use this when the user asks to see, list, browse or page through orders — not for totals (use get_sales_summary) and not to enter a new order (use show_order_form). Optional filters: date range, customer_id, product_id. Pass nextCursor from the previous page to continue. Returns a short page plus a text summary so clients without widgets still work. Company comes from the token, never as an argument.",
+      inputSchema: z.object({
+        from: dateSchema.optional().describe("Inclusive start date YYYY-MM-DD"),
+        to: dateSchema.optional().describe("Inclusive end date YYYY-MM-DD"),
+        customer_id: uuidSchema.optional().describe("Filter to one customer in this company"),
+        product_id: uuidSchema.optional().describe("Filter to orders that include this product"),
+        cursor: z.string().min(8).max(200).optional().describe("Opaque nextCursor from the previous page"),
+        limit: z.number().int().min(1).max(50).default(20).describe("Page size"),
+      }),
+      outputSchema: listOrdersOutputSchema,
+      annotations: { readOnlyHint: true },
+      _meta: { ui: { resourceUri: ORDERS_TABLE_URI } },
+    },
+    async ({ from, to, customer_id, product_id, cursor, limit }) => {
+      const tenant = requireTenant();
+      let cursorDate: string | null = null;
+      let cursorId: string | null = null;
+      if (cursor) {
+        const decoded = decodeCursor(cursor);
+        if (!decoded) return recoverable("Invalid cursor. Call list_orders without a cursor to start again.");
+        cursorDate = decoded.orderedAt;
+        cursorId = decoded.orderId;
+      }
+      return forTenant(async (client) => {
+        const result = await client.query(LIST_ORDERS_SQL, [
+          tenant.orgId,
+          from ?? null,
+          to ?? null,
+          customer_id ?? null,
+          product_id ?? null,
+          cursorDate,
+          cursorId,
+          limit + 1,
+        ]);
+        const raw = jsonRows(result.rows as Record<string, unknown>[]);
+        const hasMore = raw.length > limit;
+        const page = hasMore ? raw.slice(0, limit) : raw;
+        const last = page[page.length - 1];
+        const nextCursor =
+          hasMore && last
+            ? encodeCursor(String(last.ordered_at), String(last.order_id))
+            : null;
+        const orders = page.map((row) => ({
+          order_id: String(row.order_id),
+          order_ref: String(row.order_ref),
+          ordered_at: String(row.ordered_at),
+          customer_id: String(row.customer_id),
+          customer: String(row.customer),
+          total: asNumber(row.total),
+          line_count: asNumber(row.line_count),
+        }));
+        return {
+          content: [
+            {
+              type: "text" as const,
+              text:
+                orders.length === 0
+                  ? "No orders match those filters for this company."
+                  : `Showing ${orders.length} order(s)${nextCursor ? "; pass nextCursor for the next page" : ""}.`,
+            },
+          ],
+          structuredContent: { orders, nextCursor, returned: orders.length },
+        };
+      });
+    },
+  );
+
+  registerAppTool(
+    server,
+    "get_sales_summary",
+    {
+      title: "Sales summary",
+      description:
+        "Show this company's sales as an interactive bar chart in the chat, grouped by month, product or customer. Use this when the user asks for totals, a breakdown, revenue, or a chart — not a row-by-row order list (use list_orders). Optional from/to dates. Returns a short text summary plus structured rows so clients without widgets still work. Company comes from the token.",
+      inputSchema: z.object({
+        groupBy: z.enum(["month", "product", "customer"]).describe("How to group the totals"),
+        from: dateSchema.optional().describe("Inclusive start date YYYY-MM-DD"),
+        to: dateSchema.optional().describe("Inclusive end date YYYY-MM-DD"),
+      }),
+      outputSchema: getSalesSummaryOutputSchema,
+      annotations: { readOnlyHint: true },
+      _meta: { ui: { resourceUri: SALES_CHART_URI } },
+    },
+    async ({ groupBy, from, to }) => {
+      const tenant = requireTenant();
+      const sql =
+        groupBy === "month"
+          ? SUMMARY_BY_MONTH_SQL
+          : groupBy === "product"
+            ? SUMMARY_BY_PRODUCT_SQL
+            : SUMMARY_BY_CUSTOMER_SQL;
+      return forTenant(async (client) => {
+        const result = await client.query(sql, [tenant.orgId, from ?? null, to ?? null]);
+        const rows = jsonRows(result.rows as Record<string, unknown>[]);
+        return {
+          content: [
+            {
+              type: "text" as const,
+              text:
+                rows.length === 0
+                  ? "No sales in that range for this company."
+                  : `Summary by ${groupBy}: ${rows.length} row(s).`,
+            },
+          ],
+          structuredContent: { groupBy, rows },
+        };
+      });
+    },
+  );
+
+  registerAppTool(
+    server,
+    "create_order",
+    {
+      title: "Create order",
+      description:
+        "Record a new order for this company: one customer and one or more lines. The order form widget also calls this tool when the user submits it. Inserts the header and lines in one transaction and copies each product's current list_price into unit_price. Does not take a company id. Same Not found error if the customer or product is missing or belongs to another company. If the user wants a form on screen and has not given the lines yet, call show_order_form instead.",
+      inputSchema: z.object({
+        customer_id: uuidSchema.describe("Customer in this company"),
+        ordered_at: dateSchema.optional().describe("Order date YYYY-MM-DD; defaults to today UTC"),
+        items: z
+          .array(createOrderLineSchema)
+          .min(1)
+          .max(50)
+          .describe("Order lines; product_id must belong to this company"),
+      }),
+      outputSchema: createOrderOutputSchema,
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+      _meta: { ui: { resourceUri: ORDER_FORM_URI } },
+    },
+    async ({ customer_id, ordered_at, items }) => {
+      const tenant = requireTenant();
+      const orderedAt = ordered_at ?? todayUtc();
+      const productIds = items.map((item) => item.product_id);
+      if (new Set(productIds).size !== productIds.length) {
+        return recoverable("Each product_id may appear only once per order. Combine quantities instead.");
+      }
+
+      return forTenant(async (client) => {
+        const customer = await client.query(SELECT_CUSTOMER_SQL, [tenant.orgId, customer_id]);
+        if (customer.rowCount === 0) return recoverable(NOT_FOUND);
+
+        const lines: { product_id: string; quantity: number; unit_price: number }[] = [];
+        for (const item of items) {
+          const product = await client.query(SELECT_PRODUCT_SQL, [tenant.orgId, item.product_id]);
+          if (product.rowCount === 0) return recoverable(NOT_FOUND);
+          lines.push({
+            product_id: item.product_id,
+            quantity: item.quantity,
+            unit_price: asNumber(product.rows[0]?.list_price),
+          });
+        }
+
+        const orderId = crypto.randomUUID();
+        const orderRef = `ORD-${orderedAt.slice(0, 4)}-${orderId.slice(0, 8)}`;
+        await client.query(INSERT_ORDER_SQL, [
+          tenant.orgId,
+          orderId,
+          orderRef,
+          customer_id,
+          orderedAt,
+        ]);
+        for (const line of lines) {
+          await client.query(INSERT_ORDER_ITEM_SQL, [
+            tenant.orgId,
+            orderId,
+            line.product_id,
+            line.quantity,
+            line.unit_price,
+          ]);
+        }
+
+        const total = lines.reduce((sum, line) => sum + line.quantity * line.unit_price, 0);
+        return {
+          content: [
+            {
+              type: "text" as const,
+              text: `Created ${orderRef} for ${String(customer.rows[0]?.name)} (${lines.length} line(s), total ${total}).`,
+            },
+          ],
+          structuredContent: {
+            order_id: orderId,
+            order_ref: orderRef,
+            ordered_at: orderedAt,
+            customer_id,
+            lines,
+            total,
+          },
+        };
+      });
+    },
+  );
+
+  registerAppTool(
+    server,
+    "show_order_form",
+    {
+      title: "Show order form",
+      description:
+        "Open an interactive order-entry form in the chat for this company. Use this when the user wants to place, enter, or fill in a new order on screen and has not already given every line. The form lists this company's customers and products and calls create_order through the host when submitted. Do not use this for browsing existing orders (list_orders) or for a sales chart (get_sales_summary). Company comes from the token.",
+      inputSchema: z.object({}),
+      outputSchema: showOrderFormOutputSchema,
+      annotations: { readOnlyHint: true },
+      _meta: { ui: { resourceUri: ORDER_FORM_URI } },
+    },
+    async () => {
+      const tenant = requireTenant();
+      return forTenant(async (client) => {
+        const customersRes = await client.query(LIST_CUSTOMERS_SQL, [tenant.orgId]);
+        const productsRes = await client.query(LIST_PRODUCTS_SQL, [tenant.orgId]);
+        const customers = (customersRes.rows as Record<string, unknown>[]).map((row) => ({
+          customer_id: String(row.customer_id),
+          name: String(row.name),
+          city: String(row.city),
+        }));
+        const products = (productsRes.rows as Record<string, unknown>[]).map((row) => ({
+          product_id: String(row.product_id),
+          name: String(row.name),
+          list_price: asNumber(row.list_price),
+        }));
+        return {
+          content: [
+            {
+              type: "text" as const,
+              text:
+                customers.length === 0 || products.length === 0
+                  ? "This company has no customers or products to order yet. Seed sales data, then try again."
+                  : `Order form for this company: ${customers.length} customer(s), ${products.length} product(s).`,
+            },
+          ],
+          structuredContent: { customers, products },
+        };
+      });
+    },
+  );
+
+  server.registerTool(
+    "list_my_companies",
+    {
+      title: "List my companies",
+      description:
+        "List companies the signed-in user belongs to. To work in another company, disconnect this MCP server and reconnect, then pick that company at consent. There is no switch-company tool and this tool does not take a company id.",
+      inputSchema: z.object({}),
+      outputSchema: listMyCompaniesOutputSchema,
+      annotations: { readOnlyHint: true },
+    },
+    async () => {
+      const tenant = requireTenant();
+      const result = await env.AUTH.prepare(
+        `SELECT o.name as name, o.slug as slug, m.role as role, m.organizationId as organizationId,
+                COALESCE(d.tier, 'shared') as tier
+         FROM member m
+         JOIN organization o ON o.id = m.organizationId
+         LEFT JOIN tenant_directory d ON d.organizationId = m.organizationId
+         WHERE m.userId = ?
+         ORDER BY o.name`,
+      )
+        .bind(tenant.userId)
+        .all<{ name: string; slug: string; role: string; organizationId: string; tier: string }>();
+
+      const howToSwitch =
+        "Reconnect this MCP server in Claude or ChatGPT and pick the other company at consent. A token speaks for one company for its whole life.";
+      const companies = (result.results ?? []).map((row) => ({
+        name: row.name,
+        slug: row.slug,
+        role: row.role,
+        tier: row.tier === "enterprise" ? ("enterprise" as const) : ("shared" as const),
+        isCurrent: row.organizationId === tenant.orgId,
+      }));
+      return {
+        content: [
+          {
+            type: "text" as const,
+            text: `You belong to ${companies.length} company(ies). Current: ${companies.find((c) => c.isCurrent)?.name ?? tenant.orgId}. ${howToSwitch}`,
+          },
+        ],
+        structuredContent: { companies, howToSwitch },
+      };
+    },
+  );
+
+  server.registerTool(
+    "get_company_settings",
+    {
+      title: "Get company settings",
+      description:
+        "Return this company's currency, fiscal year start month and sales threshold. Cached under a company-scoped KV key. Does not take a company id.",
+      inputSchema: z.object({}),
+      outputSchema: companySettingsSchema,
+      annotations: { readOnlyHint: true },
+    },
+    async () => {
+      const tenant = requireTenant();
+      const cacheKey = tenantKey(tenant, "settings");
+      const cached = await env.SETTINGS.get(cacheKey, "json");
+      if (cached && typeof cached === "object") {
+        const parsed = companySettingsSchema.safeParse(cached);
+        if (parsed.success) {
+          return {
+            content: [{ type: "text" as const, text: `Settings for this company (cached): ${parsed.data.currency}.` }],
+            structuredContent: parsed.data,
+          };
+        }
+      }
+      const settings = await forTenant((client) => readSettings(client, tenant.orgId));
+      await env.SETTINGS.put(cacheKey, JSON.stringify(settings), { expirationTtl: 300 });
+      return {
+        content: [{ type: "text" as const, text: `Settings: ${settings.currency}, fiscal month ${settings.fiscalYearStartMonth}, threshold ${settings.salesThreshold}.` }],
+        structuredContent: settings,
+      };
+    },
+  );
+
+  server.registerTool(
+    "update_company_settings",
+    {
+      title: "Update company settings",
+      description:
+        "Set this company's currency, fiscal year start month and sales threshold. Admin or owner only. Writes Neon under RLS and clears the KV cache. Does not take a company id.",
+      inputSchema: companySettingsSchema,
+      outputSchema: companySettingsSchema,
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    },
+    async (settings) => {
+      const tenant = requireTenant();
+      if (!isAdmin(tenant)) {
+        return forbidden("Forbidden (403): update_company_settings is for company admins.");
+      }
+      await forTenant((client) => writeSettings(client, tenant.orgId, settings));
+      await env.SETTINGS.delete(tenantKey(tenant, "settings"));
+      return {
+        content: [{ type: "text" as const, text: `Updated settings: ${settings.currency}.` }],
+        structuredContent: settings,
+      };
+    },
+  );
+
+  server.registerTool(
+    "invite_member",
+    {
+      title: "Invite a member",
+      description:
+        "Invite someone to this company by email. Admin or owner only. The server does not send email: the invitee signs in on this server and accepts at /invitations, and only if their verified email matches. Does not take a company id.",
+      inputSchema: z.object({
+        email: z.string().email().describe("Invitee's email; they must sign in with this address to accept"),
+        role: z.enum(["member", "admin"]).default("member"),
+      }),
+      outputSchema: inviteMemberOutputSchema,
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+    },
+    async ({ email, role }) => {
+      const tenant = requireTenant();
+      if (!isAdmin(tenant)) {
+        return forbidden("Forbidden (403): invite_member is for company admins.");
+      }
+      const result = await inviteMember(env.AUTH, tenant, email, role);
+      if ("error" in result) return recoverable(result.error);
+      const acceptAt = new URL("/invitations", env.BETTER_AUTH_URL.replace(/\/$/, "")).href;
+      return {
+        content: [
+          {
+            type: "text" as const,
+            text: `Invited ${email} as ${role}. They sign in at this server and open ${acceptAt}. No email is sent.`,
+          },
+        ],
+        structuredContent: { invitationId: result.invitationId, email: email.trim().toLowerCase(), role, acceptAt },
+      };
+    },
+  );
+
+  server.registerTool(
+    "remove_member",
+    {
+      title: "Remove a member",
+      description:
+        "Remove a member of this company by email. Admin or owner only. They lose access on their next tool call (membership is re-checked every request). Does not take a company or user id.",
+      inputSchema: z.object({
+        email: z.string().email().describe("Email of the member to remove from this company"),
+      }),
+      outputSchema: removeMemberOutputSchema,
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
+    },
+    async ({ email }) => {
+      const tenant = requireTenant();
+      if (!isAdmin(tenant)) {
+        return forbidden("Forbidden (403): remove_member is for company admins.");
+      }
+      const result = await removeMember(env.AUTH, tenant, email);
+      if ("error" in result) return recoverable(result.error);
+      return {
+        content: [
+          {
+            type: "text" as const,
+            text: `Removed ${email}. Their next tool call will be refused even if the old token is still valid.`,
+          },
+        ],
+        structuredContent: { email: email.trim().toLowerCase(), removed: true },
+      };
+    },
+  );
+
+  server.registerTool(
+    "list_company_members",
+    {
+      title: "List company members",
+      description:
+        "List people in the signed-in user's company (email, name, role). Admin or owner only. Members receive a 403-style error. Does not take a company id.",
+      inputSchema: z.object({}),
+      outputSchema: listCompanyMembersOutputSchema,
+      annotations: { readOnlyHint: true },
+    },
+    async () => {
+      const tenant = requireTenant();
+      if (!isAdmin(tenant)) {
+        return forbidden(
+          "Forbidden (403): list_company_members is for company admins. Ask an admin, or use list_orders for your company's sales.",
+        );
+      }
+
+      const result = await env.AUTH.prepare(
+        `SELECT m.userId as userId, m.role as role, u.email as email, u.name as name
+         FROM member m
+         JOIN user u ON u.id = m.userId
+         WHERE m.organizationId = ?
+         ORDER BY m.role, u.email`,
+      )
+        .bind(tenant.orgId)
+        .all<{ userId: string; role: string; email: string | null; name: string | null }>();
+
+      const members = result.results ?? [];
+      return {
+        content: [{ type: "text", text: `Company has ${members.length} member(s).` }],
+        structuredContent: { members },
+      };
+    },
+  );
+
+  const citedPassageSchema = z.object({
+    document: z.string(),
+    line: z.number().int(),
+    content: z.string(),
+    similarity: z.number(),
+  });
+
+  server.registerTool(
+    "search_sales_policy",
+    {
+      title: "Search sales policy",
+      description:
+        "Search this company's sales policies by meaning. Returns up to three passages with document, line and similarity so you can cite the source. If nothing is close enough, abstained is true: say the policies do not cover the question. Do not guess. Company comes from the token, never as an argument.",
+      inputSchema: z.object({
+        question: z.string().min(4).max(500).describe("The user's policy question in their own words"),
+      }),
+      outputSchema: z.object({
+        abstained: z.boolean(),
+        threshold: z.number(),
+        passages: z.array(citedPassageSchema),
+        reason: z.string().optional(),
+      }),
+      annotations: { readOnlyHint: true },
+    },
+    async ({ question }) => {
+      const tenant = requireTenant();
+      try {
+        const vector = await embedText(question, env.AI);
+        return forTenant(async (client) => {
+          const result = await client.query(SEARCH_POLICY_SQL, [tenant.orgId, vectorLiteral(vector)]);
+          const rows = result.rows.map((row) => ({
+            document: String(row.document),
+            line: Number(row.line),
+            content: String(row.content),
+            similarity: Number(row.similarity),
+          }));
+          const decision = decidePolicyHits(rows);
+          if (decision.abstained) {
+            return {
+              content: [
+                {
+                  type: "text" as const,
+                  text: decision.reason,
+                },
+              ],
+              structuredContent: {
+                abstained: true,
+                threshold: POLICY_SIMILARITY_THRESHOLD,
+                passages: [],
+                reason: decision.reason,
+              },
+            };
+          }
+          const summary = decision.passages
+            .map((p) => `${p.document} line ${p.line} (${p.similarity.toFixed(2)})`)
+            .join("; ");
+          return {
+            content: [
+              {
+                type: "text" as const,
+                text: `Cite these passages: ${summary}.`,
+              },
+            ],
+            structuredContent: {
+              abstained: false,
+              threshold: POLICY_SIMILARITY_THRESHOLD,
+              passages: decision.passages,
+            },
+          };
+        });
+      } catch (error) {
+        if (error instanceof EmbeddingError) return recoverable(error.message);
+        throw error;
+      }
+    },
+  );
+
+  server.registerTool(
+    "find_products",
+    {
+      title: "Find products by meaning",
+      description:
+        "Find this company's catalog products by the meaning of their descriptions (for example something for keeping stock labelled, or a till that takes card payments). Cite product names you use. Company comes from the token.",
+      inputSchema: z.object({
+        query: z.string().min(3).max(300).describe("What the product is for, in the user's words"),
+      }),
+      outputSchema: z.object({
+        products: z.array(
+          z.object({
+            product_id: z.string(),
+            name: z.string(),
+            description: z.string().nullable(),
+            similarity: z.number(),
+          }),
+        ),
+      }),
+      annotations: { readOnlyHint: true },
+    },
+    async ({ query }) => {
+      const tenant = requireTenant();
+      try {
+        const vector = await embedText(query, env.AI);
+        return forTenant(async (client) => {
+          const result = await client.query(SEARCH_PRODUCTS_SQL, [tenant.orgId, vectorLiteral(vector)]);
+          const products = result.rows.map((row) => ({
+            product_id: String(row.product_id),
+            name: String(row.name),
+            description: row.description == null ? null : String(row.description),
+            similarity: Number(row.similarity),
+          }));
+          return {
+            content: [
+              {
+                type: "text" as const,
+                text:
+                  products.length === 0
+                    ? "No catalog products with embeddings for this company yet. Run npm run embed."
+                    : `Top matches: ${products.map((p) => p.name).join(", ")}.`,
+              },
+            ],
+            structuredContent: { products },
+          };
+        });
+      } catch (error) {
+        if (error instanceof EmbeddingError) return recoverable(error.message);
+        throw error;
+      }
+    },
+  );
+
+  server.registerTool(
+    "add_policy_document",
+    {
+      title: "Add policy document",
+      description:
+        "Replace this company's policy document of the given title with numbered rules (one rule per line, '1. …'). Splits, embeds through Workers AI, and stores passages in one transaction. Admin or owner only. Does not take a company id.",
+      inputSchema: z.object({
+        title: z
+          .string()
+          .min(1)
+          .max(80)
+          .regex(/^[a-z0-9-]+$/, "Use a short kebab-case title such as discounts"),
+        body: z
+          .string()
+          .min(8)
+          .max(12_000)
+          .describe("Numbered rules, one per line: '1. …'"),
+      }),
+      outputSchema: z.object({
+        title: z.string(),
+        rules: z.number().int(),
+      }),
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
+    },
+    async ({ title, body }) => {
+      const tenant = requireTenant();
+      if (!isAdmin(tenant)) {
+        return forbidden("Forbidden (403): add_policy_document is for company admins.");
+      }
+      const rules = splitRules(body);
+      if (rules.length === 0) {
+        return recoverable("No numbered rules found. Write one rule per line starting with '1. '.");
+      }
+      if (rules.length > 50) {
+        return recoverable("A document may have at most 50 rules. Split it into smaller documents.");
+      }
+      try {
+        const embeddings: { line: number; content: string; vector: number[] }[] = [];
+        for (const rule of rules) {
+          embeddings.push({ ...rule, vector: await embedText(rule.content, env.AI) });
+        }
+        return forTenant(async (client) => {
+          const existing = await client.query(SELECT_DOCUMENT_BY_TITLE_SQL, [tenant.orgId, title]);
+          if ((existing.rowCount ?? 0) > 0) {
+            await client.query(DELETE_DOCUMENT_SQL, [tenant.orgId, existing.rows[0]?.document_id]);
+          }
+          const documentId = crypto.randomUUID();
+          await client.query(INSERT_DOCUMENT_SQL, [tenant.orgId, documentId, title]);
+          for (const rule of embeddings) {
+            await client.query(INSERT_PASSAGE_SQL, [
+              tenant.orgId,
+              crypto.randomUUID(),
+              documentId,
+              rule.line,
+              rule.content,
+              vectorLiteral(rule.vector),
+            ]);
+          }
+          return {
+            content: [
+              {
+                type: "text" as const,
+                text: `Stored ${title} with ${rules.length} rule(s). Previous version of that title was replaced.`,
+              },
+            ],
+            structuredContent: { title, rules: rules.length },
+          };
+        });
+      } catch (error) {
+        if (error instanceof EmbeddingError) return recoverable(error.message);
+        throw error;
+      }
+    },
+  );
+
+  registerAppResource(
+    server,
+    "Orders table",
+    ORDERS_TABLE_URI,
+    { description: "Interactive orders table for the signed-in company" },
+    async () => ({
+      contents: [{ uri: ORDERS_TABLE_URI, mimeType: RESOURCE_MIME_TYPE, text: ORDERS_TABLE_HTML }],
+    }),
+  );
+  registerAppResource(
+    server,
+    "Sales chart",
+    SALES_CHART_URI,
+    { description: "Interactive sales chart for the signed-in company" },
+    async () => ({
+      contents: [{ uri: SALES_CHART_URI, mimeType: RESOURCE_MIME_TYPE, text: SALES_CHART_HTML }],
+    }),
+  );
+  registerAppResource(
+    server,
+    "Order form",
+    ORDER_FORM_URI,
+    { description: "Interactive order form; submits via create_order through the host" },
+    async () => ({
+      contents: [{ uri: ORDER_FORM_URI, mimeType: RESOURCE_MIME_TYPE, text: ORDER_FORM_HTML }],
+    }),
+  );
+
+  return server;
+}
+
+const mcpHandler = createMcpHandler(createServer, { route: "/mcp", legacy: "reject" });
+
+function html(body: string, status = 200): Response {
+  return new Response(body, {
+    status,
+    headers: { "content-type": "text/html; charset=utf-8" },
+  });
+}
+
+function jsonError(status: number, message: string, wwwAuthenticate?: string): Response {
+  const headers = new Headers({ "content-type": "application/json" });
+  if (wwwAuthenticate) headers.set("WWW-Authenticate", wwwAuthenticate);
+  return new Response(JSON.stringify({ error: message }), { status, headers });
+}
+
+export default {
+  async fetch(request: Request, workerEnv: Env, ctx: ExecutionContext): Promise<Response> {
+    const url = new URL(request.url);
+    const auth = createAuth({
+      AUTH: workerEnv.AUTH,
+      BETTER_AUTH_SECRET: workerEnv.BETTER_AUTH_SECRET,
+      BETTER_AUTH_URL: workerEnv.BETTER_AUTH_URL,
+    });
+    const resource = new URL("/mcp", workerEnv.BETTER_AUTH_URL.replace(/\/$/, "")).href;
+
+    if (url.pathname.startsWith("/.well-known/") || url.pathname.startsWith("/api/auth")) {
+      return auth.handler(request);
+    }
+
+    if (url.pathname === "/sign-in") {
+      return html(signInHtml(rawOAuthQueryFromRequestUrl(request.url)));
+    }
+
+    if (url.pathname === "/consent") {
+      const oauthQuery = rawOAuthQueryFromRequestUrl(request.url);
+      const query = new URLSearchParams(oauthQuery);
+      return html(
+        consentHtml(query.get("client_id") ?? "", query.get("scope") ?? "", oauthQuery),
+      );
+    }
+
+    if (url.pathname === "/invitations" || url.pathname === "/invitations/accept") {
+      const session = await auth.api.getSession({ headers: request.headers });
+      const user = session?.user;
+      if (!user?.email) {
+        return html(signInHtml(""), 401);
+      }
+      let message = "";
+      if (url.pathname === "/invitations/accept" && request.method === "POST") {
+        const form = await request.formData();
+        const invitationId = String(form.get("invitationId") ?? "");
+        const accepted = await acceptInvitation(
+          workerEnv.AUTH,
+          {
+            id: user.id,
+            email: user.email,
+            emailVerified: Boolean(user.emailVerified),
+          },
+          invitationId,
+        );
+        message = "error" in accepted ? accepted.error : "Invitation accepted. Reconnect the MCP server and pick that company at consent.";
+      }
+      const invites = await pendingInvitationsForEmail(workerEnv.AUTH, user.email);
+      return html(invitationsHtml(user.email, invites, message));
+    }
+
+    if (url.pathname === "/mcp") {
+      const protectedHandler = requireMcpAuth(
+        auth,
+        async (mcpRequest, claims) => {
+          const tenantOrError = await resolveTenant(workerEnv.AUTH, {
+            sub: claims.sub,
+            org_id: (claims as { org_id?: unknown }).org_id,
+          });
+          if ("error" in tenantOrError) {
+            return jsonError(tenantOrError.status, tenantOrError.error);
+          }
+          return runWithTenant(tenantOrError, () => mcpHandler(mcpRequest, workerEnv, ctx));
+        },
+        { resource },
+      );
+      return protectedHandler(request);
+    }
+
+    return new Response("Not found", { status: 404 });
+  },
+};
