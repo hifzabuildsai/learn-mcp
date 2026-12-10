@@ -1,0 +1,15 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "learn-mcp-step-02",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-08-04",
+  "workers_dev": true,
+  // Create namespaces first (see NOTES / task output), then paste the ids below.
+  "kv_namespaces": [
+    {
+      "binding": "NOTES",
+      "id": "81c75b73f1534179a711dcf80be27614",
+      "preview_id": "366c4efd71de41098cc3d1b593efb75b"
+    }
+  ]
+}
