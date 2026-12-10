@@ -1,0 +1,26 @@
+{
+	"name": "learn-mcp-step-07",
+	"main": "src/index.ts",
+	"compatibility_date": "2026-08-04",
+	"workers_dev": true,
+	"d1_databases": [
+		{
+			"binding": "AUTH",
+			"database_name": "learn-mcp-step-07-auth",
+			"database_id": "483726ca-af75-400e-8d3b-866ed6ec93b3",
+			"migrations_dir": "migrations"
+		}
+	],
+	"kv_namespaces": [
+		{
+			"binding": "SETTINGS",
+			"id": "7dc64993b6ca414fb3278bcaf0283e48"
+		}
+	],
+	"hyperdrive": [
+		{
+			"binding": "HYPERDRIVE",
+			"id": "d3e80cd11c9c4acfb92277d0265d2a28"
+		}
+	]
+}
