@@ -1,0 +1,80 @@
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+
+import {
+  INSERT_ORDER_ITEM_SQL,
+  INSERT_ORDER_SQL,
+  LIST_ORDERS_SQL,
+  SELECT_CUSTOMER_SQL,
+  SELECT_PRODUCT_SQL,
+  SUMMARY_BY_CUSTOMER_SQL,
+  SUMMARY_BY_MONTH_SQL,
+  SUMMARY_BY_PRODUCT_SQL,
+} from "./orders.js";
+import { BusinessQuestionSchema, flatSql, normalizedSql } from "./sales-questions.js";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+
+const TOOL_SQL = [
+  LIST_ORDERS_SQL,
+  SUMMARY_BY_MONTH_SQL,
+  SUMMARY_BY_PRODUCT_SQL,
+  SUMMARY_BY_CUSTOMER_SQL,
+  SELECT_CUSTOMER_SQL,
+  SELECT_PRODUCT_SQL,
+  INSERT_ORDER_SQL,
+  INSERT_ORDER_ITEM_SQL,
+];
+
+describe("every business query names org_id (the check the data matrix cannot replace)", () => {
+  it("keeps org_id in list, summary, get and insert SQL", () => {
+    for (const sql of TOOL_SQL) {
+      expect(sql).toMatch(/org_id/);
+    }
+  });
+
+  it("binds org_id as $1 on list_orders and summaries", () => {
+    expect(LIST_ORDERS_SQL).toMatch(/o\.org_id = \$1/);
+    expect(SUMMARY_BY_MONTH_SQL).toMatch(/o\.org_id = \$1/);
+    expect(SUMMARY_BY_PRODUCT_SQL).toMatch(/i\.org_id = \$1/);
+    expect(SUMMARY_BY_CUSTOMER_SQL).toMatch(/o\.org_id = \$1/);
+    expect(SELECT_CUSTOMER_SQL).toMatch(/org_id = \$1/);
+    expect(SELECT_PRODUCT_SQL).toMatch(/org_id = \$1/);
+  });
+
+  it("keeps org_id on every named business question", () => {
+    for (const question of BusinessQuestionSchema.options) {
+      expect(normalizedSql(question)).toMatch(/org_id = \$1/);
+      expect(flatSql(question)).toMatch(/org_id = \$1/);
+    }
+  });
+});
+
+describe("tools only query Neon inside forTenant", () => {
+  const indexSrc = readFileSync(join(root, "src", "index.ts"), "utf8");
+  const dbSrc = readFileSync(join(root, "src", "db.ts"), "utf8");
+
+  it("opens pg only through Hyperdrive in db.ts", () => {
+    expect(dbSrc).toMatch(/env\.HYPERDRIVE\.connectionString/);
+    expect(dbSrc).toMatch(/SELECT set_config\('app\.tenant_id', \$1, true\)/);
+    expect(dbSrc).toMatch(/set_config\('app\.tenant_id', \$1, true\)/);
+  });
+
+  it("never constructs a Client in the tool file", () => {
+    expect(indexSrc).not.toMatch(/new Client/);
+    expect(indexSrc).not.toMatch(/withHyperdriveClient/);
+    expect(indexSrc).toMatch(/forTenant\(/);
+  });
+});
+
+describe("Hyperdrive config does not store the password", () => {
+  const wrangler = readFileSync(join(root, "wrangler.jsonc"), "utf8");
+
+  it("binds HYPERDRIVE by id only", () => {
+    expect(wrangler).toMatch(/"binding": "HYPERDRIVE"/);
+    expect(wrangler).not.toMatch(/localConnectionString/);
+    expect(wrangler).not.toMatch(/DATABASE_URL/);
+  });
+});

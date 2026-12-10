@@ -1,0 +1,13 @@
+# Copy to .dev.vars (git-ignored). Generate a secret: openssl rand -base64 32
+BETTER_AUTH_SECRET=replace-me-with-a-long-random-secret
+BETTER_AUTH_URL=http://127.0.0.1:8787
+
+# Owner role (neondb_owner): migrations and seed ONLY. The Worker never sees this.
+OWNER_DATABASE_URL=postgresql://neondb_owner:PASSWORD@HOST/neondb?sslmode=require
+
+# Password for the SQL-created stockroom_connector role (NOBYPASSRLS). migrate.mjs applies it.
+CONNECTOR_PASSWORD=replace-me-with-a-long-random-password
+
+# Hyperdrive local connection: connector role, same Neon branch as OWNER_DATABASE_URL.
+# Wrangler reads this for the HYPERDRIVE binding during `npm run dev`.
+CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE=postgresql://stockroom_connector:PASSWORD@HOST/neondb?sslmode=require
