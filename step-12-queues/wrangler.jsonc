@@ -1,0 +1,71 @@
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "learn-mcp-step-12",
+	"main": "src/index.ts",
+	"compatibility_date": "2026-08-04",
+	"workers_dev": true,
+	"alias": { "zod/v4": "zod" },
+	"ai": { "binding": "AI" },
+	"rules": [
+		{
+			"type": "Text",
+			"globs": ["**/*.md", "widgets/dist/*.html"],
+			"fallthrough": true
+		}
+	],
+	"d1_databases": [
+		{
+			"binding": "AUTH",
+			"database_name": "learn-mcp-step-12-auth",
+			"database_id": "d2b8c1a7-270f-4543-a6be-623cc902a396",
+			"migrations_dir": "migrations"
+		}
+	],
+	"kv_namespaces": [
+		{
+			"binding": "SETTINGS",
+			"id": "a3734eed5e0341cfb58d5ced76366099"
+		}
+	],
+	"hyperdrive": [
+		{
+			"binding": "HYPERDRIVE",
+			"id": "643ebde5fde24af58c31db9b50ce835a"
+		}
+	],
+	"durable_objects": {
+		"bindings": [
+			{
+				"name": "USER_STATE",
+				"class_name": "UserState"
+			}
+		]
+	},
+	"migrations": [
+		{
+			"tag": "v1",
+			"new_sqlite_classes": ["UserState"]
+		}
+	],
+	"queues": {
+		"producers": [
+			{
+				"queue": "learn-mcp-step-12-order-imports",
+				"binding": "ORDER_IMPORTS"
+			}
+		],
+		"consumers": [
+			{
+				"queue": "learn-mcp-step-12-order-imports",
+				"max_batch_size": 10,
+				"max_batch_timeout": 5,
+				"max_retries": 3,
+				"dead_letter_queue": "learn-mcp-step-12-order-imports-dlq"
+			},
+			{
+				"queue": "learn-mcp-step-12-order-imports-dlq",
+				"max_retries": 0
+			}
+		]
+	}
+}
