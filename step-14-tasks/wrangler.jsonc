@@ -1,0 +1,72 @@
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "learn-mcp-step-14",
+	"main": "src/index.ts",
+	"compatibility_date": "2026-08-04",
+	"workers_dev": true,
+	"alias": { "zod/v4": "zod" },
+	"ai": { "binding": "AI" },
+	"rules": [
+		{
+			"type": "Text",
+			"globs": ["**/*.md", "widgets/dist/*.html"],
+			"fallthrough": true
+		}
+	],
+	"d1_databases": [
+		{
+			"binding": "AUTH",
+			"database_name": "learn-mcp-step-14-auth",
+			"database_id": "d66d03e3-19f2-4d7c-999a-a5148acf01aa",
+			"migrations_dir": "migrations"
+		}
+	],
+	"kv_namespaces": [
+		{
+			"binding": "SETTINGS",
+			"id": "458ebd1f552b4f80af80c65fbef07ef3"
+		}
+	],
+	"hyperdrive": [
+		{
+			"binding": "HYPERDRIVE",
+			"id": "2040a9fe6a6542fa86ef9595456a3bc7"
+		}
+	],
+	"durable_objects": {
+		"bindings": [
+			{
+				"name": "USER_STATE",
+				"class_name": "UserState"
+			}
+		]
+	},
+	"migrations": [
+		{
+			"tag": "v1",
+			"new_sqlite_classes": ["UserState"]
+		}
+	],
+	"workflows": [
+		{
+			"name": "learn-mcp-step-14-sales-report",
+			"binding": "SALES_REPORT",
+			"class_name": "GenerateSalesReport"
+		}
+	],
+	"queues": {
+		"producers": [
+			{
+				"binding": "ORDER_IMPORTS",
+				"queue": "learn-mcp-step-14-order-imports"
+			}
+		],
+		"consumers": [
+			{
+				"queue": "learn-mcp-step-14-order-imports",
+				"max_batch_size": 10,
+				"max_batch_timeout": 5
+			}
+		]
+	}
+}
