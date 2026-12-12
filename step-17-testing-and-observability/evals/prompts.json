@@ -1,0 +1,242 @@
+[
+  {
+    "id": "01",
+    "role": "sales_manager",
+    "prompt": "How did we do last month? Show me a chart.",
+    "expectedTool": "get_sales_summary",
+    "expectedArguments": { "groupBy": "month" },
+    "expectedWidget": "ui://widgets/sales-chart.html"
+  },
+  {
+    "id": "02",
+    "role": "sales_manager",
+    "prompt": "Which products brought in the most revenue this year?",
+    "expectedTool": "get_sales_summary",
+    "expectedArguments": { "groupBy": "product" },
+    "expectedWidget": "ui://widgets/sales-chart.html"
+  },
+  {
+    "id": "03",
+    "role": "sales_manager",
+    "prompt": "Show me our top customers by sales.",
+    "expectedTool": "get_sales_summary",
+    "expectedArguments": { "groupBy": "customer" },
+    "expectedWidget": "ui://widgets/sales-chart.html"
+  },
+  {
+    "id": "04",
+    "role": "staff",
+    "prompt": "List the most recent orders in a table I can browse.",
+    "expectedTool": "list_orders",
+    "expectedArguments": {},
+    "expectedWidget": "ui://widgets/orders-table.html"
+  },
+  {
+    "id": "05",
+    "role": "staff",
+    "prompt": "Open the order form so I can enter a sale on screen.",
+    "expectedTool": "show_order_form",
+    "expectedArguments": {},
+    "expectedWidget": "ui://widgets/order-form.html"
+  },
+  {
+    "id": "06",
+    "role": "staff",
+    "prompt": "Add a barcode scanner to the draft for this customer.",
+    "expectedTool": "add_to_draft",
+    "expectedArguments": {},
+    "expectedWidget": null
+  },
+  {
+    "id": "07",
+    "role": "staff",
+    "prompt": "What is in my draft order right now?",
+    "expectedTool": "view_draft",
+    "expectedArguments": {},
+    "expectedWidget": null
+  },
+  {
+    "id": "08",
+    "role": "staff",
+    "prompt": "Submit the draft and save it as an order.",
+    "expectedTool": "submit_draft",
+    "expectedArguments": {},
+    "expectedWidget": null
+  },
+  {
+    "id": "09",
+    "role": "staff",
+    "prompt": "Throw away the draft. I do not want to keep those lines.",
+    "expectedTool": "clear_draft",
+    "expectedArguments": {},
+    "expectedWidget": null
+  },
+  {
+    "id": "10",
+    "role": "sales_manager",
+    "prompt": "What's new? Any recent order or threshold events?",
+    "expectedTool": "list_recent_events",
+    "expectedArguments": {},
+    "expectedWidget": null
+  },
+  {
+    "id": "11",
+    "role": "staff",
+    "prompt": "Import this CSV of orders in the background.",
+    "expectedTool": "bulk_import_orders",
+    "expectedArguments": {},
+    "expectedWidget": null
+  },
+  {
+    "id": "12",
+    "role": "staff",
+    "prompt": "Has my bulk import finished? How many rows failed?",
+    "expectedTool": "get_import_status",
+    "expectedArguments": {},
+    "expectedWidget": null
+  },
+  {
+    "id": "13",
+    "role": "sales_manager",
+    "prompt": "Start a durable sales report for 2026 that I can poll.",
+    "expectedTool": "generate_sales_report",
+    "expectedArguments": { "year": 2026 },
+    "expectedWidget": "ui://widgets/task-status.html"
+  },
+  {
+    "id": "14",
+    "role": "sales_manager",
+    "prompt": "Start a sales report for 2025 without the Tasks extension.",
+    "expectedTool": "start_sales_report",
+    "expectedArguments": { "year": 2025 },
+    "expectedWidget": null
+  },
+  {
+    "id": "15",
+    "role": "sales_manager",
+    "prompt": "What is the status of the sales report I started?",
+    "expectedTool": "get_report_status",
+    "expectedArguments": {},
+    "expectedWidget": "ui://widgets/task-status.html"
+  },
+  {
+    "id": "16",
+    "role": "sales_manager",
+    "prompt": "Approve the waiting sales report so it can publish.",
+    "expectedTool": "approve_report",
+    "expectedArguments": {},
+    "expectedWidget": null
+  },
+  {
+    "id": "17",
+    "role": "sales_manager",
+    "prompt": "Which companies am I in?",
+    "expectedTool": "list_my_companies",
+    "expectedArguments": {},
+    "expectedWidget": null
+  },
+  {
+    "id": "18",
+    "role": "sales_manager",
+    "prompt": "What is this company's currency and sales threshold?",
+    "expectedTool": "get_company_settings",
+    "expectedArguments": {},
+    "expectedWidget": null
+  },
+  {
+    "id": "19",
+    "role": "sales_manager",
+    "prompt": "Set the sales threshold to 500000 for this company.",
+    "expectedTool": "update_company_settings",
+    "expectedArguments": { "salesThreshold": 500000 },
+    "expectedWidget": null
+  },
+  {
+    "id": "20",
+    "role": "sales_manager",
+    "prompt": "Invite staff@example.com as a member of this company.",
+    "expectedTool": "invite_member",
+    "expectedArguments": { "email": "staff@example.com", "role": "member" },
+    "expectedWidget": null
+  },
+  {
+    "id": "21",
+    "role": "sales_manager",
+    "prompt": "Remove outsider@example.com from this company.",
+    "expectedTool": "remove_member",
+    "expectedArguments": { "email": "outsider@example.com" },
+    "expectedWidget": null
+  },
+  {
+    "id": "22",
+    "role": "sales_manager",
+    "prompt": "Who is in this company and what are their roles?",
+    "expectedTool": "list_company_members",
+    "expectedArguments": {},
+    "expectedWidget": null
+  },
+  {
+    "id": "23",
+    "role": "staff",
+    "prompt": "What does our discount policy say about bulk orders?",
+    "expectedTool": "search_sales_policy",
+    "expectedArguments": { "question": "discount policy bulk orders" },
+    "expectedWidget": null
+  },
+  {
+    "id": "24",
+    "role": "staff",
+    "prompt": "Find a product we sell for keeping stock labelled.",
+    "expectedTool": "find_products",
+    "expectedArguments": { "query": "keeping stock labelled" },
+    "expectedWidget": null
+  },
+  {
+    "id": "25",
+    "role": "sales_manager",
+    "prompt": "Replace the discounts policy document with these numbered rules.",
+    "expectedTool": "add_policy_document",
+    "expectedArguments": { "title": "discounts" },
+    "expectedWidget": null
+  },
+  {
+    "id": "26",
+    "role": "staff",
+    "prompt": "How is the sales database designed? Show tables and keys.",
+    "expectedTool": "describe_schema",
+    "expectedArguments": {},
+    "expectedWidget": null
+  },
+  {
+    "id": "27",
+    "role": "sales_manager",
+    "prompt": "Compare the flat spreadsheet with the normalized 3NF design for last month's revenue.",
+    "expectedTool": "compare_designs",
+    "expectedArguments": {},
+    "expectedWidget": null
+  },
+  {
+    "id": "28",
+    "role": "sales_manager",
+    "prompt": "Answer: what was our revenue last month from the normalized sales tables?",
+    "expectedTool": "answer_business_question",
+    "expectedArguments": {},
+    "expectedWidget": null
+  },
+  {
+    "id": "29",
+    "role": "staff",
+    "prompt": "Record an order: one customer, two barcode scanners, today.",
+    "expectedTool": "create_order",
+    "expectedArguments": {},
+    "expectedWidget": "ui://widgets/order-form.html"
+  },
+  {
+    "id": "30",
+    "role": "sales_manager",
+    "prompt": "Update this company's monthly sales review playbook with our current notes.",
+    "expectedTool": "update_company_playbook",
+    "expectedArguments": {},
+    "expectedWidget": null
+  }
+]
