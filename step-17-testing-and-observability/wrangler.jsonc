@@ -76,9 +76,7 @@
 	"migrations": [
 		{
 			"tag": "v1",
-			"new_sqlite_classes": [
-				"UserState"
-			]
+			"new_sqlite_classes": ["UserState"]
 		}
 	],
 	"ratelimits": [
